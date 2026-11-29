@@ -79,7 +79,133 @@ def _register_routes() -> None:
         data["line"] = format_account(data)
         return web.json_response(data)
 
-    print("[NAI] 接口已注册：GET/POST /m8_nai/credentials、GET /m8_nai/account", flush=True)
+    # ---- 画师串组合：抽卡预览、赋权重、小词典存取 ----
+    from .core import artist_mixer as mix
+
+    def _fail(exc: NaiError, status: int = 400):
+        return web.json_response(
+            {"ok": False, "code": exc.code, "error": exc.message, "hint": exc.hint},
+            status=status,
+        )
+
+    @routes.get("/m8_nai/artists/pools")
+    async def _get_artist_pools(request):  # noqa: ARG001 - aiohttp 要求这个签名
+        pools = {}
+        for key, label in mix.MODE_LABELS.items():
+            entry = {"label": label, "count": 0, "version": ""}
+            try:
+                entry["count"] = len(mix.load_pool(key))
+                entry["version"] = mix.pool_version(key)
+            except NaiError as exc:
+                entry["error"] = exc.message
+            pools[key] = entry
+        return web.json_response({"ok": True, "pools": pools})
+
+    @routes.get("/m8_nai/artists/presets")
+    async def _get_artist_presets(request):
+        name = request.query.get("name")
+        if not name:
+            return web.json_response({"ok": True, "presets": mix.list_presets()})
+        try:
+            text = mix.read_preset(name)
+        except NaiError as exc:
+            return _fail(exc, 404)
+        return web.json_response({"ok": True, "name": name, "text": text})
+
+    @routes.post("/m8_nai/artists/presets")
+    async def _save_artist_preset(request):
+        try:
+            data = await request.json()
+        except Exception:  # noqa: BLE001 - 前端传坏 JSON 不该 500
+            return web.json_response({"ok": False, "error": "请求体不是 JSON"}, status=400)
+        try:
+            saved = mix.save_preset(str(data.get("name") or ""), str(data.get("text") or ""))
+        except NaiError as exc:
+            return _fail(exc)
+        return web.json_response({"ok": True, "name": saved, "presets": mix.list_presets()})
+
+    @routes.delete("/m8_nai/artists/presets")
+    async def _delete_artist_preset(request):
+        name = request.query.get("name")
+        if not name:
+            return web.json_response({"ok": False, "error": "缺 name 参数"}, status=400)
+        try:
+            removed = mix.delete_preset(name)
+        except NaiError as exc:
+            return _fail(exc, 404)
+        return web.json_response({"ok": True, "name": removed, "presets": mix.list_presets()})
+
+    @routes.post("/m8_nai/artists/roll")
+    async def _roll_artists(request):
+        """前端点「抽一版」时调。只算文本，不碰 NovelAI，不花钱。"""
+        try:
+            data = await request.json()
+        except Exception:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": "请求体不是 JSON"}, status=400)
+
+        key = mix.mode_key(str(data.get("mode") or ""))
+        try:
+            preset = str(data.get("preset") or "").strip()
+            if data.get("use_custom"):
+                pool = mix.parse_names(str(data.get("custom_names") or ""))
+                source = f"小词典（{len(pool)} 名）"
+            elif preset:
+                pool = mix.parse_names(mix.read_preset(preset))
+                source = f"预设 {preset}（{len(pool)} 名）"
+            else:
+                pool = mix.load_pool(key)
+                source = f"{mix.MODE_LABELS[key]}（{len(pool)} 名）"
+
+            if not pool:
+                raise NaiError("M8-NAI-018", message="画师池是空的，没东西可抽")
+
+            prompt, names = mix.roll(
+                pool=pool,
+                count_spec=data.get("count"),
+                weight_mode=str(data.get("weight_mode") or "无权重"),
+                weight_spec=data.get("weight_range"),
+                seed=int(data.get("seed") or 0),
+                weight_seed=int(data.get("weight_seed") or 0),
+            )
+        except NaiError as exc:
+            return _fail(exc)
+        except (TypeError, ValueError) as exc:
+            return web.json_response(
+                {"ok": False, "error": f"参数类型不对：{exc}"},
+                status=400,
+            )
+
+        return web.json_response(
+            {"ok": True, "prompt": prompt, "names": names, "source": source}
+        )
+
+    @routes.post("/m8_nai/artists/reweight")
+    async def _reweight_artists(request):
+        """对已有的一串重新随机权重，名字不动。"""
+        try:
+            data = await request.json()
+        except Exception:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": "请求体不是 JSON"}, status=400)
+        try:
+            prompt = mix.reweight(
+                str(data.get("prompt") or ""),
+                weight_spec=data.get("weight_range"),
+                seed=int(data.get("seed") or 0),
+            )
+        except NaiError as exc:
+            return _fail(exc)
+        except (TypeError, ValueError) as exc:
+            return web.json_response(
+                {"ok": False, "error": f"参数类型不对：{exc}"},
+                status=400,
+            )
+        return web.json_response({"ok": True, "prompt": prompt})
+
+    print(
+        "[NAI] 接口已注册：/m8_nai/credentials、/m8_nai/account、"
+        "/m8_nai/artists/{pools,roll,reweight,presets}",
+        flush=True,
+    )
 
 
 _register_routes()

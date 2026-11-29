@@ -33,8 +33,13 @@ def main() -> int:
     print("[2] 节点表")
     classes = plugin.NODE_CLASS_MAPPINGS
     names = plugin.NODE_DISPLAY_NAME_MAPPINGS
-    check(len(classes) == 3, f"节点数量 = 3（实际 {len(classes)}）")
-    for key in ("M8_NAIapiGenerater", "M8_NAIStyleReference", "M8_NAIPreciseReference"):
+    check(len(classes) == 4, f"节点数量 = 4（实际 {len(classes)}）")
+    for key in (
+        "M8_NAIapiGenerater",
+        "M8_NAIStyleReference",
+        "M8_NAIPreciseReference",
+        "M8_NAIArtistMixer",
+    ):
         check(key in classes, f"{key} 在 NODE_CLASS_MAPPINGS 里")
         check(key in names, f"{key} 有显示名")
     check(
@@ -83,10 +88,30 @@ def main() -> int:
     for field in ("image", "mode", "strength", "fidelity"):
         check(field in precise_required, f"精准参考参数 {field}")
 
+    print("[4b] 画师串组合节点契约")
+    mixer_node = classes["M8_NAIArtistMixer"]
+    check(mixer_node.RETURN_TYPES == ("STRING", "STRING"), "画师节点返回 (STRING, STRING)")
+    check(mixer_node.RETURN_NAMES == ("prompt", "info"), "画师节点输出名 (prompt, info)")
+    check(mixer_node.FUNCTION == "execute", "画师节点 FUNCTION = execute")
+    check(mixer_node.CATEGORY == "M8/NAI 云生图", "画师节点同分类")
+    mixer_required = mixer_node.INPUT_TYPES()["required"]
+    for field in (
+        "mode",
+        "count",
+        "weight_mode",
+        "weight_range",
+        "seed",
+        "weight_seed",
+        "use_custom",
+        "custom_names",
+        "preset",
+    ):
+        check(field in mixer_required, f"画师节点参数 {field}")
+
     print("[5] 错误码表")
     from m8nai.core import errors  # noqa: PLC0415
 
-    for number in range(1, 16):
+    for number in range(1, 20):
         code = f"M8-NAI-{number:03d}"
         check(code in errors.ERRORS, f"{code} 有登记")
     for code, pair in errors.ERRORS.items():

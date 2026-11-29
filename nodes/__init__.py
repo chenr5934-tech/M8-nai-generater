@@ -7,9 +7,9 @@ ComfyUI 的插件入口必须有个地方列全，这是 V1 节点 API 的硬性
 from __future__ import annotations
 
 from ..core.log import warn
-from . import nai_generater, nai_precise_ref, nai_style_ref
+from . import nai_artist_mixer, nai_generater, nai_precise_ref, nai_style_ref
 
-_PACKAGES = (nai_generater, nai_style_ref, nai_precise_ref)
+_PACKAGES = (nai_artist_mixer, nai_generater, nai_style_ref, nai_precise_ref)
 
 NODE_CLASS_MAPPINGS: dict[str, type] = {}
 NODE_DISPLAY_NAME_MAPPINGS: dict[str, str] = {}

@@ -1,18 +1,19 @@
 # ComfyUI-M8-nai-generater
 
-NovelAI 云端生图节点。三个节点，一件正事：把提示词送到 NovelAI 的官方接口，把图拿回 ComfyUI 的工作流里。
+NovelAI 云端生图节点。四个节点，一件正事：把提示词送到 NovelAI 的官方接口，把图拿回 ComfyUI 的工作流里。
 
 不做本地采样 —— 生图算力在 NovelAI 那边，这里只是把请求按官方格式拼好、把返回解开。
 
-## 三个节点
+## 四个节点
 
 | 节点 | 类名 | 干什么 |
 | --- | --- | --- |
 | **M8 NAIapi generater** | `M8_NAIapiGenerater` | 主节点。选模型、采样器、步数、CFG、尺寸、种子，出图 |
 | **M8 · NAI 风格参考** | `M8_NAIStyleReference` | 把参考图打包成 Vibe（风格参考），接到主节点 |
 | **M8 · NAI 精准参考** | `M8_NAIPreciseReference` | 把参考图打包成 director_reference（精准参考），接到主节点 |
+| **M8 · NAI 画师串组合** | `M8_NAIArtistMixer` | 从画师池里随机抽若干画师拼成画师串，接到主节点的 prompt |
 
-参考节点是独立节点，因为它们是两套完全不同的字段、限制也不同。都接主节点的可选输入口。
+参考节点是独立节点，因为它们是两套完全不同的字段、限制也不同。都接主节点的可选输入口。画师节点只产出文本，不碰网络，输出接主节点的 `prompt` 即可。
 
 ## 支持矩阵
 
@@ -77,12 +78,14 @@ export PYTHONIOENCODING=utf-8          # Windows 控制台默认 cp936，打印�
 <ComfyUI>/python/python.exe tests/test_wire.py
 <ComfyUI>/python/python.exe tests/test_node_execute.py
 <ComfyUI>/python/python.exe tests/test_reference_png.py
+<ComfyUI>/python/python.exe tests/test_artist_mixer.py
 ```
 
-- `smoke_import.py`：三个节点都在、界面契约齐、错误码表完整、模型表项数对
+- `smoke_import.py`：四个节点都在、界面契约齐、错误码表完整、模型表项数对
 - `test_params.py`：请求体逐条对着官方 SDK 的 `generateImage.ts` 断言（V3 / V4.5 / V5 各自的字段差异、参考图互斥、质量词与 UC 预设拼接）
 - `test_wire.py`：ZIP 响应、V5 流式 SSE 与 MessagePack 两种封装、错误分支
 - `test_reference_png.py`：参考图整理规则（精准参考强制 1024×1536 / 1536×1024）
+- `test_artist_mixer.py`：画师池规模（v5 16756 / v4.5 3411）、区间解析、抽卡可复现、名字与权重双 seed 分离、预设文件读写
 
 ## 协议依据
 
@@ -124,10 +127,24 @@ Anlas 余额　9,032
 
 顺带记一笔：**`api.novelai.net` 上的 `/user/data` 和 `/user/subscription` 会回 400**（`Please refresh NovelAI.net. If using a third-party tool, update to the image URL.`），只有 `image.novelai.net` 能用。生成端点也是同一个域名。
 
+## 画师串组合
+
+`M8 · NAI 画师串组合` 只做一件事：从画师池里随机抽几个画师，拼成一段 `artist:xxx` 串，输出到主节点的 `prompt`。它不联网、不花钱，抽多少次都免费——所以可以反复抽到自己满意，再点「用这一版」把结果固定下来出图。
+
+两本池子来自 [NovelAI-QuickTagCloud 画师词典](https://novelai.quicktagcloud.com) 的**单画师**部分：v5 池 16756 个名字、v4.5 池 3411 个。词典里那些「混合画师串例图集」的条目在生成池子时就被剔掉了——判据是 `tags` 里含多个 `artist:`、含 `::` 权重语法、含 `{}[]` 包裹或含逗号。要重建池子（词典更新后），跑：
+
+```bash
+<ComfyUI>/python/python.exe tools/build_artist_pools.py "<画师词典目录>"
+```
+
+节点上九个参数：`mode` 选 v5 / v4.5 两本池子；`count` 填抽取数量，单数字写 `5`，区间写 `(3,10)`（闭区间，全角括号也认）；`weight_mode` 选「随机权重」时每张画师会带上 `1.5::artist:xxx::` 这样的权重，权重范围由 `weight_range` 决定，默认 `(1,5)`；`seed` 决定抽到谁，`weight_seed` 只决定权重——换 `weight_seed` 不动名单，这是「同一批画师换一版权重」的实现方式；`use_custom` + `custom_names` 是小词典模式，一行一个画师名，开了就只从小词典里抽；`preset` 从 `data/artist_presets/*.txt` 里读预设。
+
+四个按钮：**抽一版**（调后端抽一次，结果显示在节点下方的预览框里，不动工作流）、**赋权重**（对预览里那串重新随机权重，名字不变）、**用这一版**（把预览内容写进 `custom_names` 并打开 `use_custom`，这样出图用的就是你看中的那串）、**存为预设**（把当前小词典存成 `data/artist_presets/<名字>.txt`，下次从 `preset` 下拉直接选）。
+
 ## 目录
 
 ```
-__init__.py              插件入口：合并节点表、注册密钥接口、打横幅
+__init__.py              插件入口：合并节点表、注册密钥与画师接口、打横幅
 core/                    协议内核，不依赖 ComfyUI
   errors.py              错误码表 + NaiError
   config.py              密钥读写（0600、掩码、地址绑定）
@@ -136,8 +153,12 @@ core/                    协议内核，不依赖 ComfyUI
   nai_client.py          HTTP、ZIP、流式帧、错误翻译
   msgpack_lite.py        纯标准库 MessagePack 解包
   image_utils.py         tensor ↔ PNG、参考图预处理
-nodes/                   三个功能包，各带自己的 node.py
+  artist_mixer.py        画师池抽取、权重生成、预设读写
+assets/artist_pools.json 两本词典抽出的纯单画师名（v5 16756 / v4.5 3411）
+nodes/                   四个功能包，各带自己的 node.py
 web/js/                  前端扩展
+tools/build_artist_pools.py  从画师词典镜像重建 assets/artist_pools.json
+data/artist_presets/     用户小词典预设（运行时生成，不进 git）
 tests/                   静态验证
 docs/ERROR-PLAYBOOK.md   每个错误码怎么修
 ```
