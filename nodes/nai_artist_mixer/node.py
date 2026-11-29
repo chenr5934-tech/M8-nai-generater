@@ -25,6 +25,7 @@ from ...core.artist_mixer import (
     load_pool,
     mode_key,
     parse_names,
+    parse_prompt_names,
     parse_span,
     pool_version,
     read_preset,
@@ -131,6 +132,32 @@ class M8NAIArtistMixer:
                         "选了预设就优先用预设，忽略小词典框和内置池。",
                     },
                 ),
+                "pinned_prompt": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "multiline": True,
+                        "dynamicPrompts": False,
+                        "tooltip": (
+                            "定稿。非空时直接用这一串出图，不再抽卡 —— 节点上的「用这一版」就是往里写。\n"
+                            "想重新抽就点「清除定稿」把它清空。\n"
+                            "小词典是抽卡的来源，定稿是抽卡的结果，两者互不影响。"
+                        ),
+                    },
+                ),
+                "auto_seed": (
+                    "BOOLEAN",
+                    {
+                        "default": True,
+                        "label_on": "每次点都换种子",
+                        "label_off": "固定用节点上的种子",
+                        "tooltip": (
+                            "开着：点「抽一版」「赋权重」都摇新种子，连点连变。\n"
+                            "关掉：用节点上填的 seed / weight_seed，同样的种子出同样的结果，便于复现。\n"
+                            "只影响按钮，不影响出图 —— 出图永远用 widget 上当前那个种子。"
+                        ),
+                    },
+                ),
             },
         }
 
@@ -152,7 +179,21 @@ class M8NAIArtistMixer:
         use_custom: bool,
         custom_names: str,
         preset: str,
+        pinned_prompt: str = "",
+        auto_seed: bool = True,
     ):
+        # 定稿优先：非空就直接用，不再抽卡，也不碰小词典
+        if pinned_prompt and pinned_prompt.strip():
+            text = pinned_prompt.strip()
+            names = parse_prompt_names(text)
+            lines = [
+                "模式：定稿（不抽卡）",
+                f"画师数：{len(names)}",
+                "",
+                text,
+            ]
+            return (text, "\n".join(lines))
+
         key = mode_key(mode)
         notes: list[str] = []
 

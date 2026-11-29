@@ -194,14 +194,28 @@ async function refreshPresets(node) {
   app.graph?.setDirtyCanvas(true, true);
 }
 
+function randomSeed() {
+  // 32 位无符号；每次点按钮都换一个，连点才会连着变
+  return Math.floor(Math.random() * 4294967296);
+}
+
 async function rollOnce(node) {
+  // 自动换种子开着才摇新的；关掉就用节点上填的，同样的种子出同样的结果
+  const auto = !!valueOf(node, "auto_seed");
+  const nextSeed = auto ? randomSeed() : Number(valueOf(node, "seed") || 0);
+  const nextWeightSeed = auto ? randomSeed() : Number(valueOf(node, "weight_seed") || 0);
+  if (auto) {
+    // 种子写回 widget，出图时 execute 用同一个种子，预览和成图才对得上
+    setValue(node, "seed", nextSeed);
+    setValue(node, "weight_seed", nextWeightSeed);
+  }
   const body = {
     mode: valueOf(node, "mode"),
     count: valueOf(node, "count"),
     weight_mode: valueOf(node, "weight_mode"),
     weight_range: valueOf(node, "weight_range"),
-    seed: Number(valueOf(node, "seed") || 0),
-    weight_seed: Number(valueOf(node, "weight_seed") || 0),
+    seed: nextSeed,
+    weight_seed: nextWeightSeed,
     use_custom: !!valueOf(node, "use_custom"),
     custom_names: String(valueOf(node, "custom_names") || ""),
     preset: presetName(node),
@@ -218,10 +232,14 @@ async function rollOnce(node) {
 async function reweight(node) {
   const current = promptOf(node);
   if (!current) return;
+  // 自动开着才换一版权重（名字不动）；关掉就固定用节点上的 weight_seed
+  const auto = !!valueOf(node, "auto_seed");
+  const nextWeightSeed = auto ? randomSeed() : Number(valueOf(node, "weight_seed") || 0);
+  if (auto) setValue(node, "weight_seed", nextWeightSeed);
   const body = {
     prompt: current,
     weight_range: valueOf(node, "weight_range"),
-    seed: Number(valueOf(node, "weight_seed") || 0),
+    seed: nextWeightSeed,
   };
   const { ok, data } = await request("/m8_nai/artists/reweight", body);
   if (!ok || !data?.ok) {
@@ -234,10 +252,14 @@ async function reweight(node) {
 function applyPrompt(node) {
   const current = promptOf(node);
   if (!current || current.startsWith("抽卡失败") || current.startsWith("赋权失败")) return;
-  setValue(node, "custom_names", current);
-  setValue(node, "use_custom", true);
-  // 后端里预设优先于小词典，选了预设就清掉，否则这一版不会生效
-  if (presetName(node)) setValue(node, "preset", NO_PRESET);
+  // 定稿单独存一份，不碰小词典 —— 小词典只是池子来源，两件事互不影响
+  setValue(node, "pinned_prompt", current);
+  app.graph?.setDirtyCanvas(true, true);
+}
+
+function clearPinned(node) {
+  setValue(node, "pinned_prompt", "");
+  setPrompt(node, "");
   app.graph?.setDirtyCanvas(true, true);
 }
 
@@ -290,6 +312,8 @@ app.registerExtension({
       node.addWidget("button", "存为预设", null, () => {
         savePreset(node).catch((err) => window.alert(`存预设失败：${err}`));
       });
+      // 定稿清空后回到正常抽卡；小词典不动
+      node.addWidget("button", "清除定稿", null, () => clearPinned(node));
 
       // 预设换了就把内容读进小词典，省得再点一次
       const preset = findWidget(node, "preset");
